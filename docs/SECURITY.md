@@ -113,7 +113,8 @@ field-error entries. The established mappings cover:
 - Bean Validation failures (`400`);
 - credential and Bearer authentication failures (`401`);
 - authenticated authorization denials (`403`);
-- a missing Game on the Game retrieval operation (`404`);
+- a missing Game on retrieval or a new allocation request (`404`);
+- no available GameKeys for a new allocation request (`409`);
 - an oversized covered JSON request body (`413`); and
 - unexpected application failures (`500`).
 

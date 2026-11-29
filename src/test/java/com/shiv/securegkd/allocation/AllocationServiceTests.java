@@ -7,6 +7,7 @@ import com.shiv.securegkd.allocation.event.AllocationCreated;
 import com.shiv.securegkd.allocation.outbox.AllocationOutbox;
 import com.shiv.securegkd.allocation.outbox.AllocationOutboxRepository;
 import com.shiv.securegkd.game.Game;
+import com.shiv.securegkd.game.GameNotFoundException;
 import com.shiv.securegkd.game.GameRepository;
 import com.shiv.securegkd.gamekey.GameKey;
 import com.shiv.securegkd.gamekey.GameKeyRepository;
@@ -165,8 +166,7 @@ class AllocationServiceTests {
         when(gameRepository.findByCode("UNKNOWN")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> allocationService.allocate("UNKNOWN", new AllocationRequest("request-1")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Game not found: UNKNOWN");
+                .isInstanceOf(GameNotFoundException.class);
 
         verifyNoInteractions(gameKeyRepository, allocationRepository);
         verify(idempotencyRecordRepository, never()).save(any(IdempotencyRecord.class));
@@ -182,8 +182,7 @@ class AllocationServiceTests {
         when(gameKeyRepository.findAvailableByGame(eq(game), any(Pageable.class))).thenReturn(List.of());
 
         assertThatThrownBy(() -> allocationService.allocate("GTA5", new AllocationRequest("request-1")))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("No available game keys for game: GTA5");
+                .isInstanceOf(NoAvailableGameKeysException.class);
 
         verify(allocationRepository, never()).saveAndFlush(any(Allocation.class));
         verify(idempotencyRecordRepository, never()).save(any(IdempotencyRecord.class));

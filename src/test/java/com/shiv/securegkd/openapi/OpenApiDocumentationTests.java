@@ -178,10 +178,8 @@ class OpenApiDocumentationTests {
                 contract.at("/paths/~1api~1games~1{code}/get/responses"),
                 "200", "401", "403", "404", "500"
         );
-        assertResponseCodes(
-                contract.at("/paths/~1api~1games~1{gameCode}~1allocations/post/responses"),
-                "201", "400", "401", "403", "413", "500"
-        );
+        JsonNode allocationResponses = contract.at("/paths/~1api~1games~1{gameCode}~1allocations/post/responses");
+        assertResponseCodes(allocationResponses, "201", "400", "401", "403", "404", "409", "413", "500");
 
         assertApiErrorSchema(
                 contract.at("/paths/~1api~1games~1{code}/get/responses/404")
@@ -192,11 +190,9 @@ class OpenApiDocumentationTests {
         assertApiErrorSchema(
                 contract.at("/paths/~1api~1games/post/responses/403")
         );
-        assertApiErrorSchema(
-                contract.at(
-                        "/paths/~1api~1games~1{gameCode}~1allocations/post/responses/500"
-                )
-        );
+        assertApiErrorSchema(allocationResponses.required("404"));
+        assertApiErrorSchema(allocationResponses.required("409"));
+        assertApiErrorSchema(allocationResponses.required("500"));
 
         JsonNode apiErrorProperties = contract.at("/components/schemas/ApiError/properties");
         assertThat(apiErrorProperties.required("status").has("example")).isFalse();

@@ -3,6 +3,7 @@ package com.shiv.securegkd;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import com.shiv.securegkd.allocation.NoAvailableGameKeysException;
 import com.shiv.securegkd.game.GameNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +62,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(GameNotFoundException.class)
     public ResponseEntity<ApiError> handleGameNotFound(HttpServletRequest request) {
         return errorResponse(HttpStatus.NOT_FOUND, "Game not found", request);
+    }
+
+    @ExceptionHandler(NoAvailableGameKeysException.class)
+    public ResponseEntity<ApiError> handleNoAvailableGameKeys(HttpServletRequest request) {
+        return errorResponse(HttpStatus.CONFLICT, "No available game keys", request);
     }
 
     @ExceptionHandler(Exception.class)

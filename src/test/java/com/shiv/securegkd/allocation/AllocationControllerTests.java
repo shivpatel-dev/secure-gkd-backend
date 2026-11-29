@@ -3,8 +3,13 @@ package com.shiv.securegkd.allocation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.shiv.securegkd.GlobalExceptionHandler;
+import com.shiv.securegkd.game.GameNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
@@ -12,6 +17,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 import java.time.Instant;
+import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.notNullValue;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -120,6 +127,45 @@ class AllocationControllerTests {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(allocationService);
+    }
+
+    @ParameterizedTest
+    @MethodSource("expectedAllocationFailures")
+    void expectedServiceFailureReturnsStructuredApiError(
+            String gameCode,
+            RuntimeException failure,
+            HttpStatus expectedStatus,
+            String publicMessage
+    ) throws Exception {
+        String idempotencyKey = "TEST_ONLY_IDEMPOTENCY_KEY";
+        AllocationRequest request = new AllocationRequest(idempotencyKey);
+        when(allocationService.allocate(gameCode, request)).thenThrow(failure);
+        String path = "/api/games/" + gameCode + "/allocations";
+
+        String responseBody = mockMvc.perform(post(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(request)))
+                .andExpect(status().is(expectedStatus.value()))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.timestamp", notNullValue()))
+                .andExpect(jsonPath("$.status").value(expectedStatus.value()))
+                .andExpect(jsonPath("$.error").value(expectedStatus.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(publicMessage))
+                .andExpect(jsonPath("$.path").value(path))
+                .andExpect(jsonPath("$.fieldErrors").isMap())
+                .andExpect(jsonPath("$.fieldErrors").isEmpty())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        assertThat(responseBody).doesNotContain(idempotencyKey, failure.getClass().getSimpleName());
+    }
+
+    private static Stream<Arguments> expectedAllocationFailures() {
+        return Stream.of(
+                Arguments.of("UNKNOWN", new GameNotFoundException(), HttpStatus.NOT_FOUND, "Game not found"),
+                Arguments.of("GTA5", new NoAvailableGameKeysException(), HttpStatus.CONFLICT, "No available game keys")
+        );
     }
 
     @Test

@@ -29,10 +29,10 @@ The project's later
 **PostgreSQL-backed integration evidence** for one duplicate-allocation collision. It
 observed the preserved cause chain through the service, Spring persistence-exception
 translation, Hibernate, the PostgreSQL driver, and PostgreSQL's unique constraint.
-That later test called the Spring-managed service from two worker threads; it did not
-reproduce the failure through HTTP, and it supplies no evidence for the other failure
-paths below. No allocation failure path in this document is claimed as a
-running-server HTTP reproduction.
+That later test called the Spring-managed service from two worker threads. The
+separate `AllocationHttpErrorIntegrationTests` regression test exercises missing
+games and exhausted inventory over authenticated HTTP against embedded Tomcat and
+PostgreSQL.
 
 ## HTTP responses, Java exceptions, and logged stack traces
 
@@ -49,9 +49,13 @@ These are related views of a failure, but they are not interchangeable:
   is shown, depends on the runtime and logging configuration.
 
 `GlobalExceptionHandler` maps `MethodArgumentNotValidException` to the project's
-`400 Bad Request` `ApiError` with field errors. Its generic unexpected-failure boundary
-maps allocation service `IllegalArgumentException` and `IllegalStateException`
-failures to a safe `500 Internal Server Error` `ApiError` with empty `fieldErrors`.
+`400 Bad Request` `ApiError` with field errors. It maps `GameNotFoundException` to
+`404 Not Found` and `NoAvailableGameKeysException` to `409 Conflict`. Those two domain
+handlers use empty `fieldErrors`, keep the server-generated `X-Request-Id` response
+header, and bypass `unexpected_application_failure` logging.
+
+The unexpected-failure boundary maps unexpected allocation service failures to a
+safe `500 Internal Server Error` `ApiError` with empty `fieldErrors`.
 It also writes one bounded application-owned event containing the request identifier,
 method, path, status, and exception type. It deliberately does not pass the Throwable
 to the logger or log its message or cause chain. The exception object remains
@@ -90,7 +94,7 @@ arrangement, database evidence, and limits.
 | Signal | Likely starting layer | First place to inspect |
 | --- | --- | --- |
 | `MethodArgumentNotValidException`, field error for `idempotencyKey`, and the controller breakpoint is not reached | Spring MVC binding and Jakarta Bean Validation | `AllocationRequest.idempotencyKey`, `AllocationController.allocate`, and `GlobalExceptionHandler.handleValidationException` |
-| `Game not found: ...` or `No available game keys for game: ...` | Allocation service decision | The matching `orElseThrow` in `AllocationService.allocateNewGameKey` |
+| Allocation `404` (`GameNotFoundException`) or `409` (`NoAvailableGameKeysException`) | Allocation service decision | The matching `orElseThrow` in `AllocationService.allocateNewGameKey` |
 | Failure crosses `allocationRepository.saveAndFlush(...)` | Spring Data repository/persistence boundary | The call and catch block in `AllocationService.saveAllocation` |
 | Frames under `org.springframework.dao` or a `DataIntegrityViolationException` | Spring persistence-exception translation | The repository operation and the exception's cause |
 | Frames under `org.hibernate` | Hibernate ORM | The first Hibernate cause below the repository exception |
@@ -150,51 +154,42 @@ validation path.
 
 **What current source establishes**
 
-For a new idempotency key, `GameRepository.findByCode(gameCode)` returning empty causes:
-
-`IllegalArgumentException("Game not found: " + gameCode)`
-
-The exception is created in `AllocationService.allocateNewGameKey`. It has no explicit
-cause. Key selection and allocation persistence are not reached. The generic
-unexpected-failure handler returns the common safe `500 Internal Server Error`
-`ApiError`; it does not expose the exception message or introduce an allocation-domain
-status mapping.
+For a new idempotency key, an empty result from `GameRepository.findByCode(gameCode)`
+throws `GameNotFoundException` in `AllocationService.allocateNewGameKey`. The handler
+shared with Game retrieval returns a `404 Not Found` `ApiError` with the message
+`Game not found`. The request ends before key selection or any allocation,
+idempotency, or outbox write.
 
 **Useful breakpoints**
 
 1. Break at `gameRepository.findByCode(gameCode)` and inspect the returned `Optional`.
 2. Break at the missing-game `orElseThrow` in
    `AllocationService.allocateNewGameKey`.
-3. Use an exception breakpoint for `IllegalArgumentException`; then find the
-   `AllocationService` project frame before inspecting surrounding Spring frames.
+3. Break on `GameNotFoundException` or in `GlobalExceptionHandler.handleGameNotFound`
+   to inspect the exception and its HTTP mapping.
 
 **Existing tests**
 
-- `AllocationServiceTests.allocateFailsWhenGameDoesNotExist` uses repository mocks and
-  asserts the exception type and `Game not found: UNKNOWN` message. It also asserts
-  that the game-key and allocation repositories are not called and that no
-  idempotency record is saved.
-- The focused controller test covers a representative allocation service exception at
-  the HTTP boundary and asserts the safe generic `500` contract. It does not reproduce
-  this exact missing-Game service path.
+- `AllocationServiceTests.allocateFailsWhenGameDoesNotExist` checks the domain
+  exception and that key selection and allocation, idempotency, and outbox writes
+  are skipped.
+- `AllocationControllerTests` checks the structured `404` response.
+- `AllocationHttpErrorIntegrationTests` checks the `404` over HTTP, verifies that the
+  PostgreSQL allocation, idempotency, and outbox counts stay the same, and checks
+  for absence of unexpected-failure logging.
 
-**Original runtime reproduction:** None. No later reproduction is linked for this
-missing-game path.
+**Original runtime reproduction:** None. The HTTP regression test covers the
+current behavior.
 
 ### No available `GameKey`
 
 **What current source establishes**
 
-When the game exists but
+For a new idempotency key, if the Game exists but
 `GameKeyRepository.findAvailableByGame(game, PageRequest.of(0, 1))` returns no rows,
-the service causes:
-
-`IllegalStateException("No available game keys for game: " + gameCode)`
-
-The exception is created in `AllocationService.allocateNewGameKey` and has no explicit
-cause. Allocation and idempotency-record persistence are not reached. The generic
-unexpected-failure handler returns the common safe `500 Internal Server Error`
-`ApiError` without exposing the exception message.
+the service throws `NoAvailableGameKeysException` in `AllocationService.allocateNewGameKey`.
+Its handler returns a `409 Conflict` `ApiError` with the message `No available game keys`.
+The request ends before any allocation, idempotency, or outbox write.
 
 **Useful breakpoints**
 
@@ -202,23 +197,25 @@ unexpected-failure handler returns the common safe `500 Internal Server Error`
    result list and `Pageable`.
 2. Break at the no-key `orElseThrow` in
    `AllocationService.allocateNewGameKey`.
-3. Use an exception breakpoint for `IllegalStateException` and identify the
-   `AllocationService` project frame.
+3. Break on `NoAvailableGameKeysException` or in
+   `GlobalExceptionHandler.handleNoAvailableGameKeys` to inspect the exception and its
+   HTTP mapping.
 
 **Existing tests**
 
 - `AllocationServiceTests.allocateFailsWhenNoGameKeyIsAvailable` uses repository mocks
-  and asserts the exception type and message. It also asserts that no allocation or
-  idempotency record is saved.
+  and checks the domain exception and that allocation, idempotency, and outbox
+  writes are skipped.
 - `GameKeyRepositoryTests.findAvailableByGameExcludesAllocatedGameKeys` and
   `findAvailableByGameReturnsFirstAvailableGameKeyWhenLimitedToOne` cover the
   repository query behavior relevant to deciding whether a key is available.
-- The focused controller test covers a representative allocation service exception at
-  the HTTP boundary and asserts the safe generic `500` contract. It does not reproduce
-  this exact no-available-key service path.
+- `AllocationControllerTests` checks the structured `409` response.
+- `AllocationHttpErrorIntegrationTests` allocates the sole key and checks the `409`
+  over HTTP. It verifies that the PostgreSQL allocation, idempotency, and outbox
+  counts stay the same and checks for absence of unexpected-failure logging.
 
-**Original runtime reproduction:** None. No later reproduction is linked for this
-no-available-key path.
+**Original runtime reproduction:** None. The HTTP regression test covers the
+current behavior.
 
 ### Duplicate-allocation persistence failure
 
