@@ -70,6 +70,22 @@ public class AllocationController {
                     )
             ),
             @ApiResponse(
+                    responseCode = "404",
+                    description = "The requested Game does not exist for a new allocation",
+                    content = @Content(
+                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class)
+                    )
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "The requested Game has no available GameKeys for a new allocation",
+                    content = @Content(
+                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class)
+                    )
+            ),
+            @ApiResponse(
                     responseCode = "413",
                     description = "JSON request body exceeds 16,384 bytes",
                     content = @Content(

@@ -168,23 +168,20 @@ controller still returns `201 Created`.
 
 ### Missing game
 
-For a new idempotency key, an empty result from `GameRepository.findByCode` causes:
-
-`IllegalArgumentException("Game not found: " + gameCode)`
-
-No key or allocation persistence follows. There is no allocation-specific HTTP status
-for this exception. The generic unexpected-failure boundary returns the common safe
-`500 Internal Server Error` `ApiError` without exposing the exception message.
+For a new idempotency key, an empty result from `GameRepository.findByCode`
+throws `GameNotFoundException`. The handler shared with Game retrieval returns a
+`404 Not Found` `ApiError` with the message `Game not found` and empty `fieldErrors`.
+The request ends before key selection or any allocation, idempotency, or outbox write.
 
 ### No available game key
 
-If the game exists but `findAvailableByGame` returns no rows, the service causes:
+If the Game exists but `findAvailableByGame` returns no rows, the service throws
+`NoAvailableGameKeysException`. Its handler returns a `409 Conflict` `ApiError`
+with the message `No available game keys` and empty `fieldErrors`. The request ends
+before any allocation, idempotency, or outbox write.
 
-`IllegalStateException("No available game keys for game: " + gameCode)`
-
-No allocation or idempotency record is saved. There is no allocation-specific HTTP
-status for this exception. The generic unexpected-failure boundary returns the common
-safe `500 Internal Server Error` `ApiError` without exposing the exception message.
+Both domain handlers preserve the server-generated `X-Request-Id` response header
+and bypass `unexpected_application_failure` logging.
 
 ### Duplicate-allocation race or database constraint failure
 
@@ -212,9 +209,10 @@ constraint failure from that operation.
 
 Use the following breakpoints in order, stopping when the observed path diverges:
 
-1. `GlobalExceptionHandler.handleValidationException` to inspect request validation
-   failures and field errors, or `handleUnexpectedException` to inspect an unexpected
-   failure omitted from the public body. The application-owned operational event is
+1. In `GlobalExceptionHandler`, inspect validation failures in
+   `handleValidationException`, expected allocation failures in `handleGameNotFound`
+   or `handleNoAvailableGameKeys`, and unexpected failures in
+   `handleUnexpectedException`. The unexpected-failure operational event is
    limited to its category, `X-Request-Id` correlation value, HTTP context, status,
    and exception type; inspect exception messages and causes only in a controlled
    debugger rather than adding them to operational logs.
@@ -243,6 +241,7 @@ orders the remaining keys by ID.
   - verifies `201 Created` and the response fields for a valid request;
   - verifies blank-key validation and the `400 Bad Request` body;
   - verifies validation failure does not call the service;
+  - verifies the structured `404` and `409` responses for the two domain exceptions;
   - verifies a representative unexpected service exception returns the safe generic
     `500` body without its internal message, cause detail, or exception class names.
 - `OperationalLoggingTests`
@@ -257,6 +256,12 @@ orders the remaining keys by ID.
   - covers returning the original allocation for an existing idempotency key;
   - covers a missing game and no available key;
   - covers translation of a duplicate-allocation `DataIntegrityViolationException`.
+- `AllocationHttpErrorIntegrationTests`
+  - uses authenticated HTTP requests against embedded Tomcat and PostgreSQL to check
+    the `404` and `409` responses, request correlation, and absence of unexpected-failure
+    log events;
+  - checks all three write counts after each failed request and verifies that replay
+    returns the original allocation.
 - `GameKeyRepositoryTests`
   - verifies allocated keys are excluded;
   - verifies limiting the ordered result to the first available key.

@@ -197,6 +197,34 @@ curl --request GET \
   "${BASE_URL}/api/games/REPLACE_WITH_MISSING_GAME_CODE"
 ```
 
+### Missing Game on a new allocation (404)
+
+Use a code known to be missing and an unused idempotency key:
+
+```sh
+curl --request POST \
+  --header "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --data '{"idempotencyKey":"REPLACE_WITH_UNUSED_REQUEST_KEY"}' \
+  "${BASE_URL}/api/games/REPLACE_WITH_MISSING_GAME_CODE/allocations"
+```
+
+The response message is `Game not found`.
+
+### No available GameKeys on a new allocation (409)
+
+Use an existing Game with no available GameKeys and an unused idempotency key:
+
+```sh
+curl --request POST \
+  --header "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --data '{"idempotencyKey":"REPLACE_WITH_UNUSED_REQUEST_KEY"}' \
+  "${BASE_URL}/api/games/REPLACE_WITH_EXHAUSTED_GAME_CODE/allocations"
+```
+
+The response message is `No available game keys`.
+
 The generated OpenAPI reference lists the other covered errors only on operations
 where they apply, including request bodies over the 16,384-byte limit and generic
 unexpected application failures.

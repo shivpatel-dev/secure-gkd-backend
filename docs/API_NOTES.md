@@ -150,11 +150,19 @@ The covered statuses are:
   incorrect credentials at the token endpoint;
 - `403 Forbidden` for valid authentication without sufficient authority, including
   unclassified routes denied by the secure default;
-- `404 Not Found` when Game retrieval cannot find the requested Game;
+- `404 Not Found` when Game retrieval or a new allocation request references a
+  missing Game (`Game not found`);
+- `409 Conflict` when the Game exists but a new allocation request finds no available
+  GameKeys (`No available game keys`);
 - `413 Payload Too Large` when a JSON request body for a current body-bearing API
   operation exceeds 16,384 bytes;
 - `500 Internal Server Error` for unexpected application failures without an
   established public error mapping.
+
+Both allocation errors leave allocation, idempotency, and outbox records unchanged.
+A request with an existing idempotency key returns the original allocation before
+the Game and inventory checks. Allocation `404` and `409` responses still carry the
+server-generated `X-Request-Id` and bypass unexpected-failure logging.
 
 Authentication failures intentionally do not distinguish an unknown username from an
 incorrect password. Internal exception types, messages, causes, stack traces, SQL and

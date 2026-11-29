@@ -7,6 +7,7 @@ import com.shiv.securegkd.allocation.event.AllocationCreated;
 import com.shiv.securegkd.allocation.outbox.AllocationOutbox;
 import com.shiv.securegkd.allocation.outbox.AllocationOutboxRepository;
 import com.shiv.securegkd.game.Game;
+import com.shiv.securegkd.game.GameNotFoundException;
 import com.shiv.securegkd.game.GameRepository;
 import com.shiv.securegkd.gamekey.GameKey;
 import com.shiv.securegkd.gamekey.GameKeyRepository;
@@ -62,12 +63,12 @@ public class AllocationService {
 
     private AllocationResponse allocateNewGameKey(String gameCode, AllocationRequest request) {
         Game game = gameRepository.findByCode(gameCode)
-                .orElseThrow(() -> new IllegalArgumentException("Game not found: " + gameCode));
+                .orElseThrow(GameNotFoundException::new);
 
         GameKey gameKey = gameKeyRepository.findAvailableByGame(game, FIRST_AVAILABLE_KEY)
                 .stream()
                 .findFirst()
-                .orElseThrow(() -> new IllegalStateException("No available game keys for game: " + gameCode));
+                .orElseThrow(NoAvailableGameKeysException::new);
 
         Allocation savedAllocation = saveAllocation(gameCode, gameKey);
         idempotencyRecordRepository.save(new IdempotencyRecord(request.idempotencyKey(), savedAllocation));
